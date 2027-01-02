@@ -1,0 +1,60 @@
+name: Sync MITNC License
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync-license:
+    runs-on: ubuntu-latest
+    env:
+      UPSTREAM_REF: v1.1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Sync LICENSE with upstream MITNC
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://raw.githubusercontent.com/the-shop/mitnc/${UPSTREAM_REF}/LICENSE" -o "$RUNNER_TEMP/mitnc-upstream-LICENSE"
+          UPSTREAM_FILE="$RUNNER_TEMP/mitnc-upstream-LICENSE" python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          local_path = Path("LICENSE")
+          local = local_path.read_text(encoding="utf-8")
+          upstream = Path(os.environ["UPSTREAM_FILE"]).read_text(encoding="utf-8")
+
+          pattern = re.compile(r"^Copyright \(c\) \d{4} .*$", re.M)
+          local_match = pattern.search(local)
+          if not local_match:
+              raise SystemExit("LICENSE: no 'Copyright (c) YYYY ...' line found")
+          if not pattern.search(upstream):
+              raise SystemExit("Upstream MITNC LICENSE: no copyright line found")
+
+          synced = pattern.sub(lambda _: local_match.group(0), upstream, count=1)
+          if synced == local:
+              print("LICENSE is already in sync")
+          else:
+              local_path.write_text(synced, encoding="utf-8")
+              print("LICENSE updated from upstream MITNC")
+          PY
+
+      - name: Open pull request
+        uses: peter-evans/create-pull-request@v8
+        with:
+          commit-message: "chore: sync LICENSE with MITNC ${{ env.UPSTREAM_REF }}"
+          title: "chore: sync LICENSE with MITNC ${{ env.UPSTREAM_REF }}"
+          body: |
+            Automated sync of `LICENSE` from `the-shop/mitnc@${{ env.UPSTREAM_REF }}`.
+            This repository's own copyright line is preserved.
+          branch: chore/sync-mitnc-license
+          delete-branch: true
+          add-paths: LICENSE
